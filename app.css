@@ -228,6 +228,10 @@ html.kb-open .modal-card{max-height:calc(100dvh - 48px - var(--kb))}
 html.kb-open .sheet{bottom:var(--kb);max-height:calc(100dvh - 64px - var(--safe-t) - var(--kb))}
 html.kb-open .listview{bottom:var(--kb)}
 html.kb-open .spanel{max-height:calc(100dvh - 24px - var(--safe-t) - var(--kb))}
+.row.col{flex-direction:column;align-items:stretch}
+.row.col .btn{flex:none;width:100%}
+.steps{margin:12px 0 4px;padding-left:22px;font-size:15px;line-height:1.45}
+.steps li{margin:4px 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* fishing score */

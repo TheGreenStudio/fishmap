@@ -1187,7 +1187,7 @@
       done = true;
       const s = { id: uid(), name: name, lat: p.lat, lon: p.lon, note: '', season: st.season, type: st.type, kids: st.kids, author: S.me || '', owner: S.dev, created: Date.now(), updated: Date.now(), dirty: true };
       lsSet('fishmap.lastType', st.type);
-      S.spots.push(s); saveLocal(); scheduleSync(); closeModal();
+      S.spots.push(s); saveLocal(); scheduleSync(); closeModal(); askPersist();
       S.temp = null; setTempMarker(null);
       openSpot(s.id, 'half');
       toast(visible(s) ? 'Точка сохранена' : 'Точка сохранена. ' + hiddenMsg(s), visible(s) ? undefined : 4500);
@@ -1360,7 +1360,7 @@
 
   /* ---------- layers / settings menu ---------- */
   // Версия приложения для людей: дата и статус «последняя / есть обновление». Номер v = номер SHELL в sw.js и v в version.json
-  const APP = { v: 44, date: '2026-11-13' };
+  const APP = { v: 45, date: '2026-12-15' };
   const verDate = (d) => {
     const [y, m, dd] = String(d || '').split('-').map(Number); if (!y || !m || !dd) return '';
     const o = { day: 'numeric', month: 'long' }; if (y !== new Date().getFullYear()) o.year = 'numeric';
@@ -1387,10 +1387,12 @@
       '<h4>Слой карты</h4><div class="seg" id="segLayer"><button type="button" data-v="osm">Карта</button><button type="button" data-v="topo">Топо</button></div>' +
       '<h4>Тема</h4><div class="seg" id="segTheme"><button type="button" data-v="auto">Авто</button><button type="button" data-v="light">Светлая</button><button type="button" data-v="dark">Тёмная</button></div>' +
       '<h4>Группа</h4><div id="grp" class="grp"></div>' +
+      '<button class="linkbtn" id="bExport" type="button">Скачать копию точек</button>' +
       '<p class="note">Карта © OpenStreetMap, OpenTopoMap. Погода: Open-Meteo. Без интернета карта показывает те места, которые вы уже смотрели с интернетом. Откройте нужные озёра и реки по Wi-Fi заранее.</p>' +
       '<h4>Приложение</h4><div class="appver" id="appVer" title="Подержите, чтобы увидеть номер сборки"><span class="vs" id="verStat">Проверяем обновления…</span>' +
       '<span class="vd">Версия от ' + verDate(APP.date) + '<span id="verNum" hidden> · сборка ' + APP.v + '</span></span></div>' +
-      '<button class="linkbtn" id="bUpdate" type="button">Обновить приложение</button>';
+      '<button class="linkbtn" id="bUpdate" type="button">Обновить приложение</button>' +
+      (IOS_TAB ? '<button class="linkbtn" id="bA2hs" type="button">Добавить карту на экран «Домой»</button>' : '');
     closeFilter();
     menu.hidden = false; $('#bLayers').classList.add('on');
     const sync = () => {
@@ -1416,6 +1418,8 @@
       ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => box.addEventListener(ev, lpStop));
       box.addEventListener('contextmenu', (e) => e.preventDefault());
     }
+    $('#bExport').addEventListener('click', () => { closeMenu(); exportDialog(); });
+    if ($('#bA2hs')) $('#bA2hs').addEventListener('click', () => { closeMenu(); showA2hs(); });
     $('#bUpdate').addEventListener('click', async () => {
       // без сети обновлять нельзя: после сброса кэша приложение не откроется
       try {
@@ -1658,8 +1662,9 @@
       return false;
     }
     lsSet('fishmap.leftCode', '');
-    renderGroup(); syncUrlCode();
-    if (!S.me) askName(renderGroup);
+    renderGroup(); syncUrlCode(); askPersist();
+    if (!S.me) askName(() => { renderGroup(); maybeA2hs(1500); });
+    else maybeA2hs(1500);
     return true;
   }
   function leaveGroup() {
@@ -1700,6 +1705,77 @@
   // (у них своя память) открывали карту без кода и просили ссылку ещё раз.
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   let manUrl = '', manBase = null;
+  // iPhone/iPad во вкладке браузера (не с экрана «Домой»): Safari стирает всё сохранённое сайтом
+  // после 7 дней использования Safari без захода на сайт; приложение с экрана «Домой» это не касается
+  const IOS_TAB = IS_IOS && !(navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+  function showA2hs() {
+    lsSet('fishmap.a2hs', Date.now());
+    openModal('<h3>Добавьте карту на экран «Домой»</h3>' +
+      '<p class="sub">Если карту не открывать неделю, iPhone может стереть то, что она сохранила: имя, карту для работы без интернета и ещё не отправленные точки. С иконкой на экране «Домой» этого не происходит.</p>' +
+      '<ol class="steps"><li>Нажмите «Поделиться» (квадрат со стрелкой вверх) в Safari</li><li>Выберите «На экран „Домой“» и «Добавить»</li><li>Дальше открывайте карту с иконки</li></ol>' +
+      '<p class="sub">Во встроенном браузере Telegram сначала откройте ссылку в Safari.</p>' +
+      '<div class="row"><button class="btn btn-primary" id="a2Ok" type="button">Понятно</button></div>');
+    $('#a2Ok').onclick = closeModal;
+  }
+  // один раз: после входа в группу или при запуске, если ещё не показывали
+  function maybeA2hs(delay) {
+    if (!IOS_TAB || lsGet('fishmap.a2hs', 0)) return;
+    setTimeout(() => { if (modal.hidden && !lsGet('fishmap.a2hs', 0)) showA2hs(); }, delay);
+  }
+  // постоянное хранилище: Chrome решает сам без вопросов, Safari — по своим правилам; просим один раз за запуск
+  let persistAsked = false;
+  function askPersist() {
+    if (persistAsked) return; persistAsked = true;
+    try {
+      const st = navigator.storage;
+      if (st && st.persist && st.persisted) st.persisted().then((ok) => { if (!ok) return st.persist(); }).catch(() => {});
+    } catch (e) { /* не важно */ }
+  }
+  /* ---------- копия точек: JSON (полная) и GPX (навигаторы, Google Earth) ---------- */
+  function exportData() {
+    const spots = S.spots.filter((x) => isFinite(x.lat) && isFinite(x.lon));
+    const iso = (t) => (isFinite(t) ? new Date(t).toISOString() : null);
+    const data = {
+      app: 'fishmap', build: APP.v, exported: new Date().toISOString(),
+      spots: spots.map((x) => ({
+        id: x.id, name: x.name, lat: x.lat, lon: x.lon, type: typeOf(x), season: x.season || 'summer', kids: !!x.kids,
+        note: x.note || '', author: x.author || '', created: iso(x.created), updated: iso(x.updated), shared: !!x.shared,
+        photos: S.photos.filter((ph) => ph.spot_id === x.id).length,
+        comments: S.comments.filter((c) => c.spot_id === x.id).map((c) => ({ author: c.author || '', text: c.body, created: iso(c.created) }))
+      }))
+    };
+    const xe = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const gpx = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Fishmap" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+      data.spots.map((x) => '  <wpt lat="' + x.lat + '" lon="' + x.lon + '">' + (x.created ? '<time>' + x.created + '</time>' : '') +
+        '<name>' + xe(x.name) + '</name><desc>' + xe([TYPES[x.type], seasName(x.season, x.type), x.kids ? 'рядом детская площадка' : '', x.note].filter(Boolean).join(' · ')) +
+        '</desc><type>' + x.type + '</type></wpt>').join('\n') + '\n</gpx>\n';
+    return { data, json: JSON.stringify(data, null, 2), gpx };
+  }
+  async function deliverFile(text, name, mime) {
+    const blob = new Blob([text], { type: mime });
+    const mobile = IS_IOS || /Android/i.test(navigator.userAgent);
+    try {
+      const file = new File([blob], name, { type: mime });
+      if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return true; }
+    } catch (e) { if (e && e.name === 'AbortError') return false; }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 20000);
+    return true;
+  }
+  function exportDialog() {
+    const ex = exportData(), n = ex.data.spots.length;
+    const nc = ex.data.spots.reduce((a, x) => a + x.comments.length, 0);
+    const day = new Date().toISOString().slice(0, 10);
+    openModal('<h3>Копия точек</h3><p class="sub">' + n + ' ' + plural(n, 'точка', 'точки', 'точек') + ', ' + nc + ' ' + plural(nc, 'отзыв', 'отзыва', 'отзывов') +
+      '. Сохраните файл себе: в «Файлы», на компьютер или в «Избранное» Telegram. Фото в копию не входят.</p>' +
+      '<div class="row col"><button class="btn btn-primary" id="exJson" type="button">Полная копия (JSON)</button>' +
+      '<button class="btn btn-secondary" id="exGpx" type="button">Для навигатора (GPX)</button>' +
+      '<button class="btn btn-secondary" id="exNo" type="button">Закрыть</button></div>');
+    $('#exNo').onclick = closeModal;
+    $('#exJson').onclick = () => deliverFile(ex.json, 'fishmap-' + day + '.json', 'application/json').then((ok) => { if (ok) { lsSet('fishmap.exportT', Date.now()); askPersist(); } });
+    $('#exGpx').onclick = () => deliverFile(ex.gpx, 'fishmap-' + day + '.gpx', 'application/gpx+xml').then((ok) => { if (ok) lsSet('fishmap.exportT', Date.now()); });
+  }
   // Клавиатура поверх страницы: Chrome в режиме «Версия для ПК» (по умолчанию на планшетах от 10")
   // не читает interactive-widget и не уменьшает страницу. Тогда поднимаем окна и панели над клавиатурой сами.
   (function kbLift() {
@@ -2400,6 +2476,7 @@
     else if (saved && saved.temp && isFinite(saved.temp.lat) && isFinite(saved.temp.lon)) openTemp(L.latLng(saved.temp.lat, saved.temp.lon), saved.temp.label);
     updateHint();
     checkJoin(); checkHash();
+    if (S.code && S.me) maybeA2hs(4000);
     refreshAutoSeason();
     window.addEventListener('hashchange', () => { checkJoin(); checkHash(); });
     if (S.code) syncNow();
